@@ -53,6 +53,7 @@ from .client import (
 )
 from .scanner import Open3EScanner
 from .did_log_writer import DidLogWriter
+from .message_history import CATEGORIES, CLOCK_DID, MessageHistory
 from .total_counters import EnergyTotalizer
 
 from lib.model.smartplugin import SmartPlugin
@@ -86,6 +87,7 @@ class Viessmann3E(SmartPlugin):
     STOP_WAIT_FOR_READ: float = 30.0  # so lange wartet stop() auf den laufenden Lesezugriff
     SCAN_MAX_ATTEMPTS: int = 3  # automatische Scans, wenn keine Geräte gefunden werden
     OPEN3E_UPDATE_CHECK_INTERVAL: int = 24 * 3600  # 1x täglich auf neue open3e-Version prüfen
+    MESSAGE_FLUSH_CYCLE: int = 30  # so oft werden Meldungszeiten in die Datenbank geschrieben
 
     def __init__(self, sh=None, *args, standalone: str = '', logger=None, **kwargs) -> None:
         """Initialisiert die Viessmann3E-Plugin-Instanz.
@@ -136,6 +138,14 @@ class Viessmann3E(SmartPlugin):
 
         # Init DidLogWriter
         self.did_log_writer = DidLogWriter(config_data_path=self.config_data_path, logger=self.logger)
+
+        # Meldungs-Items, deren Historie mit Gerätezeit geschrieben wird
+        self.message_history = MessageHistory(
+            config_data_path=self.config_data_path,
+            logger=self.logger,
+            now=lambda: self.shtime.now(),
+            caller=self.get_fullname(),
+        )
 
         # Init Energie-Gesamtzaehler (nur wenn Feature aktiv)
         self.energy_totalizer: EnergyTotalizer | None = None
@@ -243,6 +253,7 @@ class Viessmann3E(SmartPlugin):
                     self._poll_lock.release()
             stop_bus_guard(self.canport)
             self.did_log_writer.flush()
+            self.message_history.flush(final=True)
             if self.energy_totalizer is not None:
                 self.energy_totalizer.flush()
             self.scheduler_remove_all()
@@ -279,6 +290,11 @@ class Viessmann3E(SmartPlugin):
         viess3e_total = self.get_iattr_value(item.conf, 'viess3e_total')
         if viess3e_total:
             return self._register_total_item(item, str(viess3e_total).strip().lower())
+
+        # Sonderfall: Meldungs-Item (liest selbst keine DID).
+        viess3e_message = self.get_iattr_value(item.conf, 'viess3e_message')
+        if viess3e_message:
+            return self._register_message_item(item, str(viess3e_message).strip())
 
         # Attribute auslesen
         raw_did = self.get_iattr_value(item.conf, 'viess3e_did')
@@ -417,6 +433,66 @@ class Viessmann3E(SmartPlugin):
             self.energy_totalizer.set_floor(ecu, art, float(previous))
         self.logger.debug(f'Energie-Gesamtzaehler-Item registriert: {item.property.path} -> ecu={ecu} art={art}')
         return None
+
+    def _register_message_item(self, item, name: str) -> None:
+        """Registriert ein Item, das eine Meldung mit Gerätezeit in der Datenbank führt.
+
+        Args:
+            item: Das SmartHomeNG-Item.
+            name: Name der Meldung, wie ihn die Meldungslisten liefern.
+
+        Returns:
+            Immer None (Item wird nicht als Lese-/Schreib-Item registriert).
+        """
+        path = item.property.path
+        category = str(self.get_iattr_value(item.conf, 'viess3e_message_type') or 'status').strip().capitalize()
+        if category not in CATEGORIES:
+            allowed = '/'.join(entry.lower() for entry in CATEGORIES)
+            self.logger.warning(f"Ungültiger 'viess3e_message_type' in {path} (erlaubt: {allowed}). Item übersprungen.")
+            return None
+
+        raw_ecu = self.get_iattr_value(item.conf, 'viess3e_ecu')
+        try:
+            ecu = int(str(raw_ecu), 0) if raw_ecu is not None else self.DEFAULT_COB
+        except (ValueError, TypeError):
+            self.logger.warning(f"ECU '{raw_ecu}' in {path} ungültig. Item wird übersprungen.")
+            return None
+
+        # sonst schreibt das Datenbank-Plugin zusätzlich mit der Zeit des Servers
+        acl = str(self.get_iattr_value(item.conf, 'database_acl') or '').lower()
+        on_shutdown = str(self.get_iattr_value(item.conf, 'database_write_on_shutdown')).lower()
+        if not self.has_iattr(item.conf, 'database') or acl != 'ro' or on_shutdown != 'false':
+            self.logger.warning(
+                f'{path}: braucht database, database_acl: ro und database_write_on_shutdown: false '
+                f'(struct priv_viessmann3e.message_history).'
+            )
+
+        self.add_item(item, config_data_dict={'message': name}, updating=False)
+        self.message_history.register(item, ecu, category, name)
+        if self.alive:
+            self._schedule_message_history()
+        return None
+
+    def unparse_item(self, item) -> None:
+        """Vergisst ein entferntes Item."""
+        self.message_history.unregister(item)
+        super().unparse_item(item)
+
+    def _schedule_message_history(self) -> None:
+        """Plant das Schreiben der Meldungszeiten ein und prüft, ob die Listen gelesen werden."""
+        if not self.message_history:
+            return
+
+        for ecu, category in self.message_history.sources():
+            did = next(d for d, c in DidLogWriter.ACTIVE_DID_TO_CATEGORY.items() if c == category)
+            if not self.get_items_for_mapping(mapping=(ecu, did)):
+                self.logger.warning(
+                    f'Meldungs-Items ({category.lower()}) brauchen DID {did}, die kein Item von ECU {hex(ecu)} liest.'
+                )
+
+        job_name = f'{self.get_fullname()}: message_history'
+        if not self.scheduler_get(job_name):
+            self.scheduler_add(job_name, self.message_history.flush, cycle=self.MESSAGE_FLUSH_CYCLE)
 
     def _publish_totals(self, ecu: int, totals: Dict[str, float]) -> None:
         """Setzt die registrierten Gesamtzaehler-Items einer ECU auf neue Werte."""
@@ -724,6 +800,8 @@ class Viessmann3E(SmartPlugin):
             shortestcycle = total_cycle if shortestcycle is None else min(shortestcycle, total_cycle)
             self.logger.info(f'Energie-Gesamtzaehler aktiv: Quell-DIDs werden alle {total_cycle} sec gelesen.')
 
+        self._schedule_message_history()
+
         if shortestcycle is not None:
             workercycle = max(1, int(shortestcycle / 2))
             if self.scheduler_get('cyclic'):
@@ -777,6 +855,11 @@ class Viessmann3E(SmartPlugin):
         # wenn kein Item sie direkt mappt, damit die abgeleiteten Werte versorgt werden.
         if self.energy_totalizer is not None and self._total_source_ecus:
             self._extend_plan_with_totals(to_reads, currenttime, is_init)
+
+        # Uhr der Geräte mit Meldungs-Items, für die Korrektur ihrer Zeitstempel
+        for ecu in self.message_history.clock_reads(currenttime, is_init):
+            if CLOCK_DID in self.devices.get(ecu, {}).get('dids', {}):
+                to_reads[ecu].add(CLOCK_DID)
 
         if self.logger.isEnabledFor(10):
             self.logger.debug(
@@ -969,6 +1052,11 @@ class Viessmann3E(SmartPlugin):
         def handler(did_id: int, did_name: str, value: Any) -> None:
             # DID-Log schreiben
             self.did_log_writer.handle_did_update(did_id=did_id, value=value, ecu=dev_addr)
+
+            try:
+                self.message_history.handle_did_update(did_id=did_id, value=value, ecu=dev_addr)
+            except Exception as exc:
+                self.logger.error(f'Meldungs-Items für DID {did_id} fehlgeschlagen: {exc}')
 
             # Item Update
             for item in self.get_items_for_mapping(mapping=(dev_addr, did_id)):

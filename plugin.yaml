@@ -122,7 +122,28 @@ item_attributes:
             de: 'Leitet einen monoton steigenden Gesamtzaehler (kWh) ab. Werte: heating_in, dhw_in, cooling_in, total_in (verbrauchte Energie) sowie heating_out, dhw_out, cooling_out, total_out (erzeugte Waerme). Benötigt enable_energy_totals und ein viess3e_ecu.'
             en: 'Derives a monotonic total counter (kWh). Values: heating_in, dhw_in, cooling_in, total_in (consumed energy) plus heating_out, dhw_out, cooling_out, total_out (generated heat). Requires enable_energy_totals and a viess3e_ecu.'
 
+    viess3e_message:
+        type: str
+        description:
+            de: 'Name einer Meldung. Das Item zeigt, ob sie anliegt; seine Historie schreibt das Plugin mit der Zeit des Geräts (struct message_history)'
+            en: 'Name of a message. The item shows whether it is active; the plugin writes its history with the device time (struct message_history)'
+
+    viess3e_message_type:
+        type: str
+        valid_list_ci: ['status', 'info', 'service', 'warning', 'error']
+        description:
+            de: 'Liste, aus der die Meldung stammt (Standard: status)'
+            en: 'List the message comes from (default: status)'
+
 item_structs:
+
+    message_history:
+        # Item mit viess3e_message; viess3e_message_type und viess3e_ecu nach Bedarf
+        type: bool
+        cache: yes
+        database: yes
+        database_acl: ro                        # die Historie schreibt das Plugin
+        database_write_on_shutdown: false
 
     pumpe:
         # _ecu: '....:_ecu1'

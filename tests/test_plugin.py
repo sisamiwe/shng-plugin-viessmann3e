@@ -77,6 +77,52 @@ class TestViessmann3E(BasePluginContractTest, YamlPluginContractTest):
         self.assertEqual(self.plugin.get_active_cyclic_items(), [item])
         self.assertEqual(self.plugin.get_active_init_items(), [item])
 
+    def message_item(self, **attributes):
+        conf = {
+            'viess3e_message': 'HeatPumpDefrost',
+            'database': 'yes',
+            'database_acl': 'ro',
+            'database_write_on_shutdown': 'false',
+            **attributes,
+        }
+        item = MockItem('test.defrost', conf)
+        self.plugin.logger = mock.Mock()
+        self.plugin.parse_item(item)
+        return item
+
+    def test_message_item_is_registered_and_reads_nothing_itself(self):
+        self.message_item()
+        self.assertEqual(self.plugin.message_history.sources(), {(ECU, 'Status')})
+        self.assertEqual(self.plugin.get_active_items(), [])
+        self.assertEqual(self.plugin.get_non_active_items(), [])
+        self.plugin.logger.warning.assert_not_called()
+
+    def test_message_item_without_read_only_database_is_reported(self):
+        self.message_item(database_acl='rw')
+        self.assertIn('database_acl: ro', self.plugin.logger.warning.call_args.args[0])
+
+    def test_message_item_with_unknown_list_is_skipped(self):
+        self.message_item(viess3e_message_type='alarm')
+        self.assertFalse(self.plugin.message_history)
+
+    def test_removed_message_item_is_forgotten(self):
+        item = self.message_item()
+        self.plugin.unparse_item(item)
+        self.assertFalse(self.plugin.message_history)
+
+    def test_device_clock_is_read_for_message_items(self):
+        self.message_item()
+        self.plugin.devices[ECU]['dids'][506] = None
+        self.plugin._initial_item_read_done = False
+        self.assertIn(506, self.plugin.build_read_plan()[ECU])
+        self.assertNotIn(506, self.plugin.build_read_plan().get(ECU, []))
+
+    def test_read_lists_reach_the_message_items(self):
+        item = self.message_item()
+        entry = {'State': {'ID': 128, 'Text': 'HeatPumpDefrost'}, 'DateTime': {'Timestamp': 0}}
+        self.plugin.make_update_handler('ecu', ECU)(257, 'StatusDtcList', {'Count': 1, 'ListEntries': [entry]})
+        self.assertTrue(item())
+
     def test_webif_update_calls_plugin(self):
         webif = WebInterface.__new__(WebInterface)
         webif.plugin = mock.Mock()
@@ -200,6 +246,7 @@ class TestStopWhileReading(unittest.TestCase):
         plugin._pause_item = None
         plugin.canport = 'can0'
         plugin.did_log_writer = mock.Mock()
+        plugin.message_history = mock.Mock()
         plugin.energy_totalizer = None
         plugin.scheduler_remove_all = mock.Mock()
         order = []
@@ -389,6 +436,7 @@ class TestRescanAfterVersionChange(unittest.TestCase):
         self.plugin.translate = mock.Mock()
         self.plugin.get_fullname = lambda: 'viessmann'
         self.plugin.did_log_writer = mock.Mock()
+        self.plugin.message_history = mock.Mock()
         for name in (
             '_setup_open3e_update_check',
             'scheduler_add',

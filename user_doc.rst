@@ -54,6 +54,8 @@ Die Item-Attribute sind ausführlich in ``plugin.yaml`` unter
 - ``viess3e_read_after_write``: Verzögerung (s) für einen Lesevorgang nach
   einem Schreibvorgang.
 - ``viess3e_update_all``: Trigger-Item, das beim Setzen alle Items neu einliest.
+- ``viess3e_message``, ``viess3e_message_type``: Meldungs-Item mit Gerätezeit
+  (siehe unten).
 
 Über ``item_structs`` stellt das Plugin fertige Item-Pakete (z. B. für Heiz-
 kreise, Mischer, Pumpen, Energiezähler) bereit, die per Struktur-Instanziierung
@@ -272,6 +274,50 @@ Die Dateien sind JSON und können von Logiken oder externen Systemen eingelesen
 werden (z. B. für Benachrichtigungen bei neuen Fehlern). Das Schreiben erfolgt
 getaktet; ausstehende Änderungen werden beim Pollen und beim Plugin-Stop
 (``flush``) gesichert.
+
+Meldungs-Items mit Gerätezeit (message_history.py)
+--------------------------------------------------
+
+Ein Item je Meldung zeigt, ob sie anliegt. Seine Historie in der Datenbank
+schreibt das viessmann3e-Plugin selbst: Beginn und Ende tragen die Zeit des
+Geräts, nicht die Zeit, zu der die Liste gelesen wurde.
+
+.. code-block:: yaml
+
+   abtauen:
+       struct: priv_viessmann3e.message_history
+       viess3e_message: HeatPumpDefrost
+
+   unterspannung:
+       struct: priv_viessmann3e.message_history
+       viess3e_message: InverterDcLinkUnderVoltage
+       viess3e_message_type: info      # status (Standard) | info | service | warning | error
+
+Die Struktur setzt ``database_acl: ro`` und
+``database_write_on_shutdown: false``, damit das Datenbank-Plugin für diese Items
+nicht zusätzlich schreibt.
+
+Voraussetzungen:
+
+* Die aktive Liste der Meldungsart (DID 257, 259, 261, 263 oder 265) muss von
+  einem Item gelesen werden. Mit der Historien-Liste (258, 260, ...) werden auch
+  Zustände erfasst, die kürzer als der Lesezyklus sind.
+* Die Uhrzeit des Geräts (DID 506) liest das Plugin selbst und zieht den Versatz
+  zur Serverzeit ab. Bis sie gelesen ist, wird nichts geschrieben.
+
+So entstehen die Zeiten:
+
+* **Beginn:** Zeitstempel der Meldung aus den Listen.
+* **Ende** bei Betriebszustand der Wärmepumpe und Stellung des 4/3-Wege-Ventils:
+  Beginn des folgenden Zustands.
+* **Ende** aller übrigen Meldungen: der Lesezugriff, bei dem sie nicht mehr in der
+  aktiven Liste steht. Eine Meldung, die nur in der Historie auftaucht, wird mit
+  einer Sekunde Dauer eingetragen.
+
+Geschrieben wird erst gut zwei Minuten nach einem Wechsel, damit Meldungen aus
+beiden Listen in der richtigen Reihenfolge ankommen. Der Item-Wert selbst folgt
+sofort. Der Stand der zuletzt geschriebenen Zeilen liegt in
+``message_history.json`` im Plugin-Datenverzeichnis.
 
 Webinterface
 ------------
