@@ -198,7 +198,7 @@ item_structs:
             name_: Mischerpostion {..:_circuit} Soll
             type: num
             viess3e_ecu: ..:_ecu
-            viess3e_did_: "{..:_did}.ActuatorSetpoint"
+            viess3e_did_: "{..:_did}.Setpoint"
             viess3e_read_cycle: ..:_read_cycle
             _did_desc: MixerOneCircuitThreeWayValvePositionPercent.Setpoint
 
