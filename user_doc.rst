@@ -202,7 +202,6 @@ Aktuell überlagerte DIDs:
    503       Scald Protection                   (State, Unknown)
    534       DHW Pump Post Run Time             (Sekunden)
    923       Real Time Clock Status             (8 Byte VM-Datum/Zeit)
-   2340      Electrical Heater Configuration    (RoomHeatingRaw, StateDHWHeating)
    2409-2412 Min/Max Flow Set Temp. Cooling     (6 x Int16, °C)
    2417-2420 Target Rel. Humidity Cooling       (3 x Int16, %)
    2421-2424 Temperature Offset Cooling         (°C)
@@ -217,8 +216,9 @@ punkt über den Sub-Pfad von ``viess3e_did`` ansprechen, z. B. ``503.State``
 oder ``2409.Value1`` bis ``2409.Value6`` (Reihenfolge gemäß Definition).
 
 Bei 3486 und 3539 sind Feldreihenfolge und Einheit aus der Serviceanleitung
-abgeleitet und nicht am Gerät geprüft. Bei 2340 ist die Bedeutung des ersten
-Bytes offen, es wird deshalb als Hex-Text geliefert.
+abgeleitet und nicht am Gerät geprüft. 2340 (Freigabe
+Heizwasser-Durchlauferhitzer) wird nicht überlagert und als Hex-Text geliefert,
+weil die Bedeutung beider Bytes offen ist.
 
 Gleichartige Reihen aus Int16-Werten werden in der Tabelle ``SCHEMAS`` in
 ``custom_dids.py`` ergänzt, alle anderen in ``_build_single_definitions``.

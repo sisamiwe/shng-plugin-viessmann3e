@@ -41,20 +41,20 @@ def _build_single_definitions() -> dict:
     Bei 3486 und 3539 sind Feldreihenfolge und Einheit nicht am Gerät geprüft,
     daher bleiben sie ohne Einheit und nur lesbar.
 
+    2340 (Freigabe Heizwasser-Durchlauferhitzer) bleibt absichtlich der
+    RawCodec von open3e: Byte 1 = 0x01 bedeutet nicht "für Warmwasser
+    freigegeben", die Viessmann-Cloud meldete dabei beide Freigaben als nein.
+
     Returns:
         Dict[int, codec]: DID -> Codec.
     """
-    from open3e.Open3Ecodecs import O3EBool, O3EByteVal, O3EComplexType, O3EDateTime, O3EInt16, O3EInt32, RawCodec
+    from open3e.Open3Ecodecs import O3EByteVal, O3EComplexType, O3EDateTime, O3EInt16, O3EInt32, RawCodec
 
     definitions = {
         503: O3EComplexType(2, 'ScaldProtection', [O3EByteVal(1, 'State'), RawCodec(1, 'Unknown')], acc='ro'),
         534: O3EInt16(2, 'DomesticHotWaterPumpPostRunTime', scale=1, unit='s', acc='ro'),
         # 923: 8 Byte VM-Datum/Zeit (Jahr=b0*100+b1, Mon, Tag, [WD], Std, Min, Sek)
         923: O3EDateTime(8, 'RealTimeClockStatus', 'VM', acc='ro'),
-        # Byte 0 ist kein 0/1-Schalter (gelesen: 0xFC), Bedeutung offen
-        2340: O3EComplexType(
-            2, 'ElectricalHeaterConfiguration', [RawCodec(1, 'RoomHeatingRaw'), O3EBool(1, 'StateDHWHeating')], acc='ro'
-        ),
         2555: O3EInt32(4, 'ElectricalPowerSetPoint', unit='W', acc='rw'),
         2935: O3EByteVal(1, 'CurrentSystemState', acc='ro'),
         3486: O3EComplexType(

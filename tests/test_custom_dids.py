@@ -16,7 +16,6 @@ PLUGIN_DIR = Path(__file__).resolve().parents[1]
 SAMPLES = {
     503: ('0100', {'State': 1, 'Unknown': '00'}),
     534: ('7800', 120.0),
-    2340: ('fc01', {'RoomHeatingRaw': 'fc', 'StateDHWHeating': 'on'}),
     2421: ('f6ff', -1.0),
     2424: ('0000', 0.0),
     2555: ('68100000', 4200.0),
