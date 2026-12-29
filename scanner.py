@@ -22,7 +22,8 @@ from udsoncan.client import Client as UdsClient
 from udsoncan.connections import PythonIsoTpConnection
 from udsoncan.services import ReadDataByIdentifier
 
-from . import client as client_module
+# nicht 'from . import client': das gilt beim Neuladen des Plugins als Zirkelbezug auf __init__.py
+from .client import BusGuardBlocked
 
 DEFAULT_STARTCOB = 0x680
 DEFAULT_LASTCOB = 0x6EF
@@ -419,7 +420,7 @@ class Open3EScanner:
             devprop = self.prop_str(iprop, e3_devices)
             self.logger.info('[SCANNER] ECU found: %s : %s (%.3fs)', hex(tx), devprop, time.monotonic() - t0)
             return EcuInfo(tx=tx, devprop=devprop)
-        except client_module.BusGuardBlocked:
+        except BusGuardBlocked:
             raise
         except Exception as e:
             self.logger.warning('[SCANNER] probe %s failed: %s', hex(tx), e)
@@ -485,7 +486,7 @@ class Open3EScanner:
                                 len(lstfounds),
                             )
                             break
-                    except client_module.BusGuardBlocked:
+                    except BusGuardBlocked:
                         raise
                     except Exception as e:
                         self.logger.warning('[SCANNER] DID %s/%d: error %s', hex(tx), did, e)
@@ -498,7 +499,7 @@ class Open3EScanner:
 
                     if delay_ms > 0:
                         time.sleep(delay_ms / 1000.0)
-        except client_module.BusGuardBlocked:
+        except BusGuardBlocked:
             raise
         except Exception as e:
             self.logger.error('[SCANNER] ECU %s: scan setup failed: %s', hex(tx), e)
@@ -583,7 +584,7 @@ class Open3EScanner:
                 e = futures[fut]
                 try:
                     results[e.tx] = fut.result()
-                except client_module.BusGuardBlocked:
+                except BusGuardBlocked:
                     raise
                 except Exception as e_inner:
                     self.logger.error('ECU %s: DID scan failed: %s', hex(e.tx), e_inner)

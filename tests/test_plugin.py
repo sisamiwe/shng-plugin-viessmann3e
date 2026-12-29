@@ -2,6 +2,7 @@
 
 import datetime
 import json
+import sys
 import tempfile
 import threading
 import types
@@ -9,6 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from lib.plugin import Plugins
 from plugins.priv_viessmann3e import Viessmann3E, client, scanner
 from plugins.priv_viessmann3e.webif import WebInterface
 from tests.mock.core import MockSmartHome
@@ -335,6 +337,19 @@ class TestDeviceOffline(unittest.TestCase):
         self.plugin.poll_data()
         self.plugin.poll_all_data(ECU)
         self.plugin.clients[ECU]['client'].o3e.readAll.assert_not_called()
+
+
+class TestReload(unittest.TestCase):
+    """SmartHomeNG laedt beim Neuladen des Plugins alle Module neu, nicht nur __init__.py."""
+
+    def test_all_modules_are_reloaded_dependencies_first(self):
+        package = Viessmann3E.__module__
+        modules = {name for name in sys.modules if name == package or name.startswith(f'{package}.')}
+        modules = {name for name in modules if not name.startswith(f'{package}.tests')}
+        order = Plugins._reload_order(Plugins.__new__(Plugins), modules, package)
+        self.assertEqual(set(order), modules)
+        self.assertLess(order.index(f'{package}.client'), order.index(f'{package}.scanner'))
+        self.assertEqual(order[-1], package)
 
 
 class TestStopWhileReading(unittest.TestCase):

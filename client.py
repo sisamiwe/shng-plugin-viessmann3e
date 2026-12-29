@@ -64,7 +64,8 @@ def open3e_installed_version() -> str:
         return 'unknown'
 
 
-LOADED_VERSION = open3e_installed_version()
+# Das Neuladen des Plugins führt dieses Modul erneut aus, open3e selbst bleibt aber geladen
+LOADED_VERSION = globals().get('LOADED_VERSION') or open3e_installed_version()
 """Version des in diesen Prozess geladenen open3e."""
 
 
