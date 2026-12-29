@@ -235,17 +235,46 @@ class Open3EClient:
             f"Starte O3Eclass für Bus='{self.bus_name}', devtype='{self.devtype}', E3-Adresse={hex(self.e3_address)}"
         )
         with self._conn_lock:
+            self._open()
+        self.logger.info(f"Verbunden mit Bus '{self.bus_name}' ({self.devtype})")
+
+    def _open(self) -> None:
+        """Erstellt die O3Eclass-Instanz; nur unter ``_conn_lock`` aufrufen."""
+        self._cached_list_dids = None
+        self.o3e = None
+        o3e = O3Eclass(can=self.bus_name, dev=self.devtype, ecutx=self.e3_address)
+        apply_custom_dids(o3e)
+        self.o3e = o3e
+
+    def _close(self) -> None:
+        """Schließt eine bestehende O3Eclass-Instanz; nur unter ``_conn_lock`` aufrufen."""
+        if self.o3e is None:
+            return
+        try:
+            self.o3e.close()
+        except Exception as exc:
+            self.logger.warning(f'Fehler beim Schließen der Verbindung: {exc}')
+        self.o3e = None
+        self._cached_list_dids = None
+
+    def reconnect(self) -> bool:
+        """Ersetzt die Verbindung durch eine neue.
+
+        Nach einem Stromausfall des Geräts liefert die alte Verbindung auch dann nur
+        Zeitüberschreitungen, wenn das Gerät längst wieder antwortet. Der Zustand
+        ``offline`` bleibt, bis ein Lesezugriff gelingt.
+
+        Returns:
+            False, wenn keine neue Verbindung zustande kam (z. B. CAN-Schnittstelle fehlt).
+        """
+        with self._conn_lock:
+            self._close()
             try:
-                self.o3e = O3Eclass(can=self.bus_name, dev=self.devtype, ecutx=self.e3_address)
-                apply_custom_dids(self.o3e)
-                self._cached_list_dids = None
-                self.offline = False
-                self._timeouts.clear()
-                self.logger.info(f"Verbunden mit Bus '{self.bus_name}' ({self.devtype})")
-            except Exception:
-                self.o3e = None
-                self._cached_list_dids = None
-                raise
+                self._open()
+            except Exception as exc:
+                self.logger.debug(f'Neuaufbau der Verbindung zu {hex(self.e3_address)} fehlgeschlagen: {exc}')
+                return False
+        return True
 
     def disconnect(self) -> None:
         """Trennt die Verbindung und gibt die O3Eclass-Instanz frei.
@@ -259,14 +288,7 @@ class Open3EClient:
         with self._conn_lock:
             if self.o3e is None:
                 return
-
-            try:
-                self.o3e.close()
-            except Exception as exc:
-                self.logger.warning(f'Fehler beim Schließen der Verbindung: {exc}')
-
-            self.o3e = None
-            self._cached_list_dids = None
+            self._close()
 
         self.logger.debug('Verbindung getrennt.')
 

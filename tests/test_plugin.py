@@ -233,7 +233,12 @@ class TestDeviceOffline(unittest.TestCase):
     def setUp(self):
         self.dead = {ECU: True, self.OTHER: False}
         self.read = {ECU: [], self.OTHER: []}
+        self.stale = set()
+        self.connections = []  # haelt die Objekte am Leben, damit id() eindeutig bleibt
         self.log = mock.Mock()
+        patcher = mock.patch.multiple(client, O3Eclass=self.make_connection, apply_custom_dids=mock.Mock())
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
         self.plugin = Viessmann3E.__new__(Viessmann3E)
         self.plugin.logger = self.log
@@ -246,15 +251,26 @@ class TestDeviceOffline(unittest.TestCase):
         self.plugin.clients = {ecu: {'client': self.make_client(ecu), 'name': hex(ecu)} for ecu in self.dead}
         self.plugin.build_read_plan = mock.Mock(return_value={ECU: [1, 2, 3, 4, 5], self.OTHER: [7]})
 
-    def make_client(self, ecu):
+    def make_connection(self, can, dev, ecutx):
+        """Verbindung, die nach einem Ausfall des Geraets unbrauchbar bleibt."""
+        ecu = ecutx
+        connection = mock.Mock(guard=None)
+
         def read_by_did(did, raw):
             self.read[ecu].append(did)
-            if self.dead[ecu] is True or self.dead[ecu] == did:
+            if self.dead[ecu] is True:
+                self.stale.add(id(connection))
+            if id(connection) in self.stale or self.dead[ecu] == did:
                 return 'Did not receive response in time. (timeout=3.000 sec)', f'ERR/{hex(ecu)}.{did}', did
             return 'value', 'Name', did
 
+        connection.readByDid = read_by_did
+        self.connections.append(connection)
+        return connection
+
+    def make_client(self, ecu):
         reader = client.Open3EClient(e3_address=ecu, logger=self.log)
-        reader.o3e = mock.Mock(guard=None, readByDid=read_by_did)
+        reader.connect()
         return reader
 
     def test_one_warning_and_one_probe_per_cycle(self):
@@ -281,6 +297,25 @@ class TestDeviceOffline(unittest.TestCase):
         self.assertEqual(self.plugin.devices[ECU]['info'], 'value')
         self.assertEqual(self.plugin._deferred_reads, {})
         self.log.error.assert_not_called()
+
+    def test_replaced_connections_are_closed(self):
+        for _ in range(3):
+            self.plugin.poll_data()
+        current = {id(entry['client'].o3e) for entry in self.plugin.clients.values()}
+        self.assertEqual(len(self.connections), 2 + 2)
+        for connection in self.connections:
+            self.assertEqual(connection.close.called, id(connection) not in current)
+
+    def test_missing_can_interface_during_the_outage_stays_quiet(self):
+        self.plugin.poll_data()
+        with mock.patch.object(client, 'O3Eclass', side_effect=OSError('No such device')):
+            self.plugin.poll_data()
+            self.plugin.poll_data()
+        self.log.error.assert_not_called()
+        self.dead[ECU] = False
+        self.plugin.poll_data()
+        self.assertEqual(self.plugin._deferred_reads, {})
+        self.assertFalse(self.plugin.clients[ECU]['client'].offline)
 
     def test_second_outage_is_reported_again(self):
         for state in (True, False, True):

@@ -784,7 +784,9 @@ class Viessmann3E(SmartPlugin):
             self.did_log_writer.flush()
 
     def _probe_device(self, ecu: int, client: Open3EClient) -> bool:
-        """Prüft mit einem einzigen Lesezugriff, ob ein ausgefallenes Gerät wieder antwortet."""
+        """Prüft über eine neue Verbindung mit einem Lesezugriff, ob ein ausgefallenes Gerät wieder antwortet."""
+        if not client.reconnect():
+            return False
         info = client.read_did(self.BUS_IDENTIFICATION_DID)
         if client.offline:
             return False

@@ -375,8 +375,8 @@ Gerät ausgeschaltet
 
 Antwortet ein Gerät dreimal in Folge nicht, z. B. weil die Wärmepumpe stromlos
 ist, meldet das Plugin dies einmal je Gerät als Warnung und fragt es nicht weiter
-ab. Mit jedem Abfragezyklus prüft ein einzelner Lesezugriff, ob das Gerät wieder
-antwortet. Dann werden alle ausgelassenen DIDs nachgelesen. Einzelne
+ab. Mit jedem Abfragezyklus baut es die Verbindung neu auf und prüft mit einem
+einzelnen Lesezugriff, ob das Gerät wieder antwortet. Dann werden alle ausgelassenen DIDs nachgelesen. Einzelne
 Zeitüberschreitungen erscheinen weiterhin als Fehler.
 
 Plugin-Funktionen
