@@ -370,6 +370,15 @@ Schreibzugriffe während der Sperre werden verworfen und protokolliert.
 Auch der Gerätescan beachtet den Wächter: Er bricht ab und lässt die bestehende
 Konfiguration unverändert.
 
+Gerät ausgeschaltet
+-------------------
+
+Antwortet ein Gerät dreimal in Folge nicht, z. B. weil die Wärmepumpe stromlos
+ist, meldet das Plugin dies einmal je Gerät als Warnung und fragt es nicht weiter
+ab. Mit jedem Abfragezyklus prüft ein einzelner Lesezugriff, ob das Gerät wieder
+antwortet. Dann werden alle ausgelassenen DIDs nachgelesen. Einzelne
+Zeitüberschreitungen erscheinen weiterhin als Fehler.
+
 Plugin-Funktionen
 -----------------
 

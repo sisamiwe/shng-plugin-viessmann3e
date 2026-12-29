@@ -757,12 +757,21 @@ class Viessmann3E(SmartPlugin):
                     self.logger.warning(f'Kein aktiver Client fuer Adresse {addr_str} gefunden!')
                     continue
 
-                self.logger.debug(f'Lese fuer {client_entry["name"]} ({len(dids)} DIDs)...')
+                client = client_entry['client']
                 try:
-                    if not client_entry['client'].read_dids(dids, lambda: self.alive):
+                    if client.offline and not self._probe_device(dev_addr, client):
+                        self._deferred_reads[dev_addr] = set(dids)
+                        continue
+
+                    self.logger.debug(f'Lese fuer {client_entry["name"]} ({len(dids)} DIDs)...')
+                    if not client.read_dids(dids, lambda: self.alive):
+                        hold = client.bus_hold()
+                        if client.offline and self.alive and not hold:
+                            # nur dieses Gerät ist ausgefallen: nachholen, sobald es antwortet
+                            self._deferred_reads[dev_addr] = set(dids)
+                            continue
                         # Sperre (alle Geräte hängen am selben Bus) oder Stopp: Rest nachholen
-                        self._deferred_reads = {addr: set(rest) for addr, rest in pending[index:]}
-                        hold = client_entry['client'].bus_hold()
+                        self._deferred_reads.update({addr: set(rest) for addr, rest in pending[index:]})
                         if hold:
                             self._log_bus_hold(hold)
                         break
@@ -773,6 +782,17 @@ class Viessmann3E(SmartPlugin):
             self._poll_lock.release()
             # ausstehende DID-Log-Snapshots getaktet sichern
             self.did_log_writer.flush()
+
+    def _probe_device(self, ecu: int, client: Open3EClient) -> bool:
+        """Prüft mit einem einzigen Lesezugriff, ob ein ausgefallenes Gerät wieder antwortet."""
+        info = client.read_did(self.BUS_IDENTIFICATION_DID)
+        if client.offline:
+            return False
+        # fehlt, wenn das Gerät schon beim Start des Plugins aus war
+        device = self.devices.get(ecu)
+        if device is not None and not device.get('info'):
+            device['info'] = info
+        return True
 
     def _log_bus_hold(self, hold: str | None) -> None:
         """Meldet eine Sperre des Bus-Wächters einmal je Sperrphase."""
@@ -902,6 +922,9 @@ class Viessmann3E(SmartPlugin):
         for ecu_data in target_ecus:
             client = ecu_data.get('client')
             if client:
+                if client.offline:
+                    self.logger.info(f"'{ecu_data.get('name')}' antwortet nicht, Lesen aller DIDs übersprungen.")
+                    continue
                 try:
                     client.read_all_dids()
                 except Exception as e:

@@ -225,6 +225,83 @@ class TestBusGuard(unittest.TestCase):
         self.client.logger.error.assert_not_called()
 
 
+class TestDeviceOffline(unittest.TestCase):
+    """Stromloses Geraet: eine Warnung je Ausfall, danach alles nachlesen."""
+
+    OTHER = 0x684
+
+    def setUp(self):
+        self.dead = {ECU: True, self.OTHER: False}
+        self.read = {ECU: [], self.OTHER: []}
+        self.log = mock.Mock()
+
+        self.plugin = Viessmann3E.__new__(Viessmann3E)
+        self.plugin.logger = self.log
+        self.plugin.alive = True
+        self.plugin._poll_lock = threading.Lock()
+        self.plugin._bus_hold_logged = False
+        self.plugin._deferred_reads = {}
+        self.plugin.did_log_writer = mock.Mock()
+        self.plugin.devices = {ECU: {'info': None}, self.OTHER: {'info': 'known'}}
+        self.plugin.clients = {ecu: {'client': self.make_client(ecu), 'name': hex(ecu)} for ecu in self.dead}
+        self.plugin.build_read_plan = mock.Mock(return_value={ECU: [1, 2, 3, 4, 5], self.OTHER: [7]})
+
+    def make_client(self, ecu):
+        def read_by_did(did, raw):
+            self.read[ecu].append(did)
+            if self.dead[ecu] is True or self.dead[ecu] == did:
+                return 'Did not receive response in time. (timeout=3.000 sec)', f'ERR/{hex(ecu)}.{did}', did
+            return 'value', 'Name', did
+
+        reader = client.Open3EClient(e3_address=ecu, logger=self.log)
+        reader.o3e = mock.Mock(guard=None, readByDid=read_by_did)
+        return reader
+
+    def test_one_warning_and_one_probe_per_cycle(self):
+        for _ in range(4):
+            self.plugin.poll_data()
+        self.assertEqual(len(self.read[ECU]), 3 + 3)
+        self.assertEqual(self.read[ECU][3:], [256] * 3)
+        self.log.warning.assert_called_once()
+        self.log.error.assert_not_called()
+
+    def test_other_device_is_still_read(self):
+        self.plugin.poll_data()
+        self.plugin.poll_data()
+        self.assertEqual(self.read[self.OTHER], [7, 7])
+
+    def test_everything_is_read_again_after_the_outage(self):
+        self.plugin.poll_data()
+        self.plugin.build_read_plan.return_value = {}
+        self.plugin.poll_data()
+        self.dead[ECU] = False
+        self.read[ECU].clear()
+        self.plugin.poll_data()
+        self.assertEqual(sorted(self.read[ECU]), [1, 2, 3, 4, 5, 256])
+        self.assertEqual(self.plugin.devices[ECU]['info'], 'value')
+        self.assertEqual(self.plugin._deferred_reads, {})
+        self.log.error.assert_not_called()
+
+    def test_second_outage_is_reported_again(self):
+        for state in (True, False, True):
+            self.dead[ECU] = state
+            self.plugin.poll_data()
+        self.assertEqual(self.log.warning.call_count, 2)
+
+    def test_single_timeout_stays_an_error(self):
+        self.dead[ECU] = 2
+        self.plugin.poll_data()
+        self.assertEqual(self.read[ECU], [1, 2, 3, 4, 5])
+        self.log.error.assert_called_once()
+        self.assertIn('DID 2', self.log.error.call_args.args[0])
+        self.log.warning.assert_not_called()
+
+    def test_read_all_is_skipped_while_offline(self):
+        self.plugin.poll_data()
+        self.plugin.poll_all_data(ECU)
+        self.plugin.clients[ECU]['client'].o3e.readAll.assert_not_called()
+
+
 class TestStopWhileReading(unittest.TestCase):
     """Stoppen waehrend eines Lesezugriffs."""
 

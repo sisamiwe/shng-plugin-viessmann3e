@@ -164,7 +164,10 @@ CallbackType = Callable[[int, str, Any], None]
 class Open3EClient:
     """Kompakter Wrapper um :class:`open3e.Open3Eclass.O3Eclass`."""
 
-    CLIENT_VERSION = '0.1.3'
+    CLIENT_VERSION = '0.1.4'
+
+    # so viele Zeitüberschreitungen in Folge gelten als Ausfall des Geräts
+    OFFLINE_AFTER = 3
 
     # =========================================================================
     # LEBENSZYKLUS & VERBINDUNG (Lifecycle & Connection)
@@ -203,6 +206,10 @@ class Open3EClient:
         self._conn_lock: threading.Lock = threading.Lock()
         self._cached_list_dids: Dict[int, Dict[str, Any]] | None = None
 
+        # Ausfallerkennung: Gerät antwortet nicht (z. B. stromlos)
+        self.offline: bool = False
+        self._timeouts: List[int] = []  # noch nicht gemeldete Zeitüberschreitungen in Folge
+
         # Lokaler Datenspeicher: did -> {'value': ..., 'idstr': ...}
         self.data: Dict[int, Dict[str, Any]] = {}
 
@@ -232,6 +239,8 @@ class Open3EClient:
                 self.o3e = O3Eclass(can=self.bus_name, dev=self.devtype, ecutx=self.e3_address)
                 apply_custom_dids(self.o3e)
                 self._cached_list_dids = None
+                self.offline = False
+                self._timeouts.clear()
                 self.logger.info(f"Verbunden mit Bus '{self.bus_name}' ({self.devtype})")
             except Exception:
                 self.o3e = None
@@ -365,6 +374,37 @@ class Open3EClient:
                 return any(marker in low for marker in cls._DECODE_MARKERS)
         return False
 
+    def _track_response(self, did: int, value: Any, idstr: Any) -> bool:
+        """Wertet ein Leseergebnis für die Ausfallerkennung aus.
+
+        Eine einzelne Zeitüberschreitung wird als Fehler gemeldet, sobald das Gerät
+        wieder antwortet. ``OFFLINE_AFTER`` in Folge gelten als Ausfall und ergeben
+        zusammen nur eine Warnung.
+
+        Returns:
+            True, wenn das Ergebnis eine Zeitüberschreitung ist.
+        """
+        if not (isinstance(idstr, str) and idstr.startswith('ERR/') and 'response in time' in str(value)):
+            if self.offline:
+                self.offline = False
+                self.logger.info(f'Gerät {hex(self.e3_address)} antwortet wieder.')
+            for missed in self._timeouts:
+                self.logger.error(f'Fehler bei DID {missed}: Zeitüberschreitung, keine Antwort vom Gerät')
+            self._timeouts.clear()
+            return False
+
+        self.logger.debug(f'DID {did}: {value}')
+        if not self.offline:
+            self._timeouts.append(did)
+            if len(self._timeouts) >= self.OFFLINE_AFTER:
+                self.offline = True
+                self._timeouts.clear()
+                self.logger.warning(
+                    f'Gerät {hex(self.e3_address)} antwortet nicht (ausgeschaltet?). '
+                    f'Die Abfrage ruht, bis es wieder antwortet.'
+                )
+        return True
+
     def _read_and_emit_raw(self, did: int) -> Any | None:
         """Liest ein DID roh (hex) und emittiert den Rohwert als Fallback."""
         try:
@@ -412,6 +452,9 @@ class Open3EClient:
                 self.logger.error(f'Fehler beim Lesen von DID {did}: {exc}', exc_info=True)
                 return None
 
+            if isinstance(result, tuple) and len(result) == 3 and self._track_response(did, *result[:2]):
+                return None
+
         if self._is_decode_error(result):
             self.logger.warning(
                 f'DID {did}: Dekodierung fehlgeschlagen ({self._err_text(result)}); lese Rohwert als Fallback.'
@@ -428,13 +471,14 @@ class Open3EClient:
             dids: Liste von DID-Nummern.
 
         Returns:
-            False, wenn das Lesen vorzeitig endete (Bus-Wächter oder ``keep_running``), sonst True.
+            False, wenn das Lesen vorzeitig endete (Bus-Wächter, Geräteausfall oder
+            ``keep_running``), sonst True.
         """
         for did in dids:
             if not keep_running():
                 return False
             self.read_did(did)
-            if self.bus_hold():
+            if self.offline or self.bus_hold():
                 return False
         return True
 
@@ -466,6 +510,8 @@ class Open3EClient:
                 continue
 
             did, value, idstr = item[:3]
+            if self._track_response(did, value, idstr):
+                continue
             if isinstance(idstr, str) and idstr.startswith('ERR/'):
                 # Decode-Fehler -> Rohwert nachziehen; sonstiger ERR -> überspringen.
                 if self._is_decode_error((value, idstr, did)):
