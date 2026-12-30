@@ -102,7 +102,6 @@ class Viessmann3E(SmartPlugin):
         super().__init__(*args, **kwargs)
 
         self.canport = self.get_parameter_value('can_port')
-        self._pause_item_path = self.get_parameter_value('pause_item')
         self.read_all_at_init = bool(self.get_parameter_value('read_all_at_init'))
         self.open3e_update_check = bool(self.get_parameter_value('open3e_update_check'))
 
@@ -114,7 +113,6 @@ class Viessmann3E(SmartPlugin):
         self._total_nexttime: Dict[int, float] = {}
 
         # State initialization
-        self._pause_item = None
         self.clients: Dict[int, Dict[str, Any]] = {}
         self.scanner: Open3EScanner | None = None
         self._scan_attempts: int = 0
@@ -226,9 +224,6 @@ class Viessmann3E(SmartPlugin):
                     f'Automatische Scans werden eingestellt.'
                 )
 
-            if self._pause_item:
-                self._pause_item(False, self.get_fullname())
-
     def stop(self) -> None:
         """Stoppt das Plugin geordnet.
 
@@ -240,9 +235,6 @@ class Viessmann3E(SmartPlugin):
         with self._lifecycle_lock:
             self.alive = False
             self._stop_count += 1
-
-            if self._pause_item:
-                self._pause_item(True, self.get_fullname())
 
             # laufenden Lesezugriff abwarten, sonst wird ihm die Verbindung entzogen
             idle = self._poll_lock.acquire(timeout=self.STOP_WAIT_FOR_READ)
@@ -270,15 +262,8 @@ class Viessmann3E(SmartPlugin):
 
         Returns:
             Callable | None: Die Update-Methode des Plugins (`self.update_item`), falls
-            Schreibfunktionen oder das Pause-Item aktiv sind, andernfalls `None`.
+            Schreibfunktionen aktiv sind, andernfalls `None`.
         """
-        # Sonderfall: Pause-Item
-        if item.property.path == self._pause_item_path:
-            self.logger.debug(f"Pause item '{item.property.path}' registriert")
-            self._pause_item = item
-            self.add_item(item, updating=True)
-            return self.update_item
-
         # Sonderfall: Update All Trigger Item
         viess3e_update_all = self.get_iattr_value(item.conf, 'viess3e_update_all')
         if viess3e_update_all:
@@ -519,15 +504,6 @@ class Viessmann3E(SmartPlugin):
             source (str, optional): Quelle der Änderung.
             dest (str, optional): Ziel der Änderung.
         """
-        if item is self._pause_item:
-            if caller != self.get_fullname():
-                self.logger.debug(f'pause item changed to {item()}')
-                if item() and self.alive:
-                    self.stop()
-                elif not item() and not self.alive:
-                    self.run()
-            return
-
         if not self.alive or caller == self.get_fullname():
             return
 
