@@ -84,6 +84,12 @@ class TestEnergyTotalizer(unittest.TestCase):
         self._read(0.0, 1000.0)
         self.assertEqual(self._read(501.0, 1000.0)['heating_in'], 1501.0)
 
+    def test_small_downward_correction_is_not_a_reset(self):
+        self._read(921.6, 0.0)
+        self._read(921.4, 0.0)
+        self.assertEqual(self._read(921.4, 0.0)['heating_in'], 921.6)
+        self.assertEqual(self._read(931.8, 0.0)['heating_in'], 931.8)
+
     def test_new_calendar_year_before_the_counters_change(self):
         self._read(3000.0, 1000.0)
         self.year = 2027

@@ -19,9 +19,10 @@ Jahreswechsel wird deshalb an den Zaehlern selbst erkannt, ohne Uhr:
 * ``PastYear`` hat sich geaendert, ``CurrentYear`` ist gesunken und ``PastYear``
   enthaelt mindestens den zuletzt gesehenen Stand: Jahreswechsel, ``PastYear``
   wird eingebucht.
-* ``CurrentYear`` ist ohne Jahreswechsel gesunken: Statistik an der Heizung
-  zurueckgesetzt, der zuletzt gesehene Stand wird eingebucht. Erst wenn ein
-  zweites Lesen das bestaetigt, damit ein einzelner Fehlwert nicht zaehlt.
+* ``CurrentYear`` ist ohne Jahreswechsel auf unter die Haelfte gesunken:
+  Statistik an der Heizung zurueckgesetzt, der zuletzt gesehene Stand wird
+  eingebucht. Erst wenn ein zweites Lesen das bestaetigt, damit ein einzelner
+  Fehlwert nicht zaehlt. Kleinere Rueckgaenge zaehlen nicht.
 
 Es werden zwei Gruppen von Zaehlern gebildet:
 
@@ -94,6 +95,7 @@ ARTS: Tuple[str, ...] = CONSUMPTION_ARTS + GENERATED_HEAT_ARTS
 
 STATE_VERSION = 2
 EPSILON = 0.05  # kWh, kleinere Abweichungen sind Rundung
+RESET_BELOW = 0.5  # Anteil des letzten Stands, unter dem ein Jahreszaehler als zurueckgesetzt gilt
 
 
 def _scalar_field(value: Any, name: str) -> float | None:
@@ -264,7 +266,10 @@ class EnergyTotalizer:
                 'Energie-Gesamtzaehler [%s/ecu=%s]: Jahreswechsel, %.1f kWh in Basis uebernommen.', art, ecu, past
             )
             return past
-        if not dropped:
+        # Nach einem Zuruecksetzen beginnt der Zaehler nahe 0. Die Heizung
+        # korrigiert ihn auch leicht nach unten, das ist kein Reset.
+        if not dropped or cur >= st['current'] * RESET_BELOW:
+            self._unconfirmed_drops.discard(key)
             return 0.0
         if key not in self._unconfirmed_drops:
             self._unconfirmed_drops.add(key)

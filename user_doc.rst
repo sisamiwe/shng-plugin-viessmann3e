@@ -99,9 +99,10 @@ nötig:
 * **Jahreswechsel:** ``PastYear`` hat sich geändert, ``CurrentYear`` ist
   gesunken und ``PastYear`` enthält mindestens den zuletzt gesehenen Stand.
   ``PastYear`` wird in ``basis`` übernommen.
-* **Zurückgesetzte Statistik:** ``CurrentYear`` ist ohne Jahreswechsel gesunken.
-  Der zuletzt gesehene Stand wird in ``basis`` übernommen, sobald ein zweites
-  Lesen den niedrigeren Wert bestätigt.
+* **Zurückgesetzte Statistik:** ``CurrentYear`` ist ohne Jahreswechsel auf
+  unter die Hälfte gesunken. Der zuletzt gesehene Stand wird in ``basis``
+  übernommen, sobald ein zweites Lesen den niedrigeren Wert bestätigt. Kleinere
+  Rückgänge, etwa eine Korrektur durch die Heizung, zählen nicht.
 * Der Gesamtzähler sinkt nie.
 * Ist ``energy_totals.json`` nicht lesbar, wird die Datei nicht überschrieben
   und die Gesamtzähler bleiben bis zur Korrektur stehen.
