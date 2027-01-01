@@ -39,6 +39,12 @@ Gerätescan anstoßen
 Im Webinterface startet der Button **Geräte scannen** einen neuen Scan.
 Dafür wird das Plugin kurz gestoppt und anschließend neu gestartet.
 
+Vor dem Schreiben der neuen Dateien legt das Plugin die bisherigen im
+Plugin-Datenverzeichnis unter ``scan_backup/<Erstelldatum>`` ab, zum Beispiel
+``scan_backup/2026-12-24_111459``. So lässt sich vergleichen, welche
+Datenpunkte sich geändert haben. Die Ordner werden nicht automatisch gelöscht.
+Gelingt die Sicherung nicht, bleiben die bisherigen Dateien in Gebrauch.
+
 Item-Attribute
 --------------
 

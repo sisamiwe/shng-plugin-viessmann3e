@@ -2,6 +2,7 @@
 
 import datetime
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -386,6 +387,70 @@ class TestReload(unittest.TestCase):
         for name, module in after.items():
             self.assertIsNot(module, before[name], name)
         self.assertIs(after[self.PACKAGE].client_module, after[f'{self.PACKAGE}.client'])
+
+
+class TestScanBackup(unittest.TestCase):
+    """Ein neuer Scan legt die Dateien des vorherigen ab, statt sie zu ueberschreiben."""
+
+    CREATED = datetime.datetime(2026, 12, 24, 11, 14, 59)
+    OLD = {
+        'devices.json': '{}',
+        'Open3Edatapoints_680.py': 'alt',
+        'virtdata_680.txt': 'alt',
+        'scan_open3e_version.txt': '0.10.0',
+    }
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.backup = self.dir / scanner.BACKUP_DIR / '2026-12-24_111459'
+        self.scanner = scanner.Open3EScanner(logger=mock.Mock())
+        self.found = {ECU: [(256, 1, b'\x01')]}
+        for name, value in (
+            ('run_discovery', lambda *args, **kwargs: [scanner.EcuInfo(tx=ECU, devprop='HPMU')]),
+            ('run_did_scans', lambda *args, **kwargs: self.found),
+        ):
+            patcher = mock.patch.object(self.scanner, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(scanner, 'SharedCanContext', mock.MagicMock())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _write_old_files(self):
+        for name, text in self.OLD.items():
+            path = self.dir / name
+            path.write_text(text, encoding='utf-8')
+            os.utime(path, (self.CREATED.timestamp(),) * 2)
+        (self.dir / 'energy_totals.json').write_text('{}', encoding='utf-8')
+
+    def test_old_files_are_kept_under_their_date(self):
+        self._write_old_files()
+        self.assertTrue(self.scanner.depict_system(self.dir))
+        self.assertEqual({p.name: p.read_text(encoding='utf-8') for p in self.backup.iterdir()}, self.OLD)
+        self.assertEqual((self.backup / 'devices.json').stat().st_mtime, self.CREATED.timestamp())
+        self.assertIn('256', (self.dir / 'Open3Edatapoints_680.py').read_text(encoding='utf-8'))
+
+    def test_first_scan_needs_no_backup(self):
+        self.assertTrue(self.scanner.depict_system(self.dir))
+        self.assertFalse((self.dir / scanner.BACKUP_DIR).exists())
+
+    def test_scan_without_result_changes_nothing(self):
+        self._write_old_files()
+        self.found = {}
+        self.assertFalse(self.scanner.depict_system(self.dir))
+        self.assertFalse((self.dir / scanner.BACKUP_DIR).exists())
+        self.assertEqual((self.dir / 'Open3Edatapoints_680.py').read_text(encoding='utf-8'), 'alt')
+
+    def test_nothing_is_overwritten_if_the_backup_fails(self):
+        self._write_old_files()
+        with mock.patch('shutil.copy2', side_effect=OSError('voll')):
+            self.assertFalse(self.scanner.depict_system(self.dir))
+        for name, text in self.OLD.items():
+            self.assertEqual((self.dir / name).read_text(encoding='utf-8'), text)
+        self.assertFalse(self.backup.exists())
+        self.scanner.logger.error.assert_called_once()
 
 
 class TestStopWhileReading(unittest.TestCase):

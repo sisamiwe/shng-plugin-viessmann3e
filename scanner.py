@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -24,6 +25,10 @@ from udsoncan.services import ReadDataByIdentifier
 
 # nicht 'from . import client': das gilt beim Neuladen des Plugins als Zirkelbezug auf __init__.py
 from .client import BusGuardBlocked
+
+# Ablage der Dateien früherer Scans, je Scan ein Unterordner mit dem Erstelldatum
+BACKUP_DIR = 'scan_backup'
+SCAN_FILES = ('devices.json', 'Open3Edatapoints_*.py', 'virtdata_*.txt', 'scan_open3e_version.txt')
 
 DEFAULT_STARTCOB = 0x680
 DEFAULT_LASTCOB = 0x6EF
@@ -113,7 +118,7 @@ def make_client_config(p2_timeout: float | None = None) -> dict:
 class Open3EScanner:
     """Spezialisierte Klasse zum Abscannen des CAN-Busses nach verfügbaren ECUs und DIDs."""
 
-    SCANNER_VERSION = '0.2.2'
+    SCANNER_VERSION = '0.2.3'
 
     #: number in brackets of a line 'name (number)'; the name is what precedes it
     _ENUM_NUMBER = re.compile(r'\(\s*(?P<num>\d+)\s*\)')
@@ -245,6 +250,36 @@ class Open3EScanner:
         except Exception:
             tmp.unlink(missing_ok=True)
             raise
+
+    def backup_scan_files(self, config_dir: Path) -> bool:
+        """Kopiert die Dateien des letzten Scans in einen Unterordner mit ihrem Erstelldatum.
+
+        Args:
+            config_dir: Verzeichnis mit den Dateien.
+
+        Returns:
+            bool: True, wenn die Dateien gesichert sind oder es keine gibt.
+        """
+        files = [path for pattern in SCAN_FILES for path in sorted(config_dir.glob(pattern))]
+        if not files:
+            return True
+        try:
+            created = max(path.stat().st_mtime for path in files)
+            target = config_dir / BACKUP_DIR / time.strftime('%Y-%m-%d_%H%M%S', time.localtime(created))
+            if target.exists():
+                return True
+            # erst vollständig kopieren, dann umbenennen
+            temporary = target.with_name(target.name + '.tmp')
+            shutil.rmtree(temporary, ignore_errors=True)
+            temporary.mkdir(parents=True)
+            for path in files:
+                shutil.copy2(path, temporary / path.name)
+            temporary.rename(target)
+        except OSError as exc:
+            self.logger.error('[SCANNER] Sicherung der bisherigen Scan-Dateien fehlgeschlagen: %s', exc)
+            return False
+        self.logger.info('[SCANNER] bisherige Scan-Dateien gesichert in %s', target)
+        return True
 
     def write_devices_json(self, ecus: list, config_dir: Path) -> bool:
         """Write discovered ECUs to a JSON configuration file.
@@ -658,6 +693,7 @@ class Open3EScanner:
 
         Eine bestehende Konfiguration wird nur ersetzt, wenn der Scan brauchbare
         Ergebnisse liefert: Werden keine ECUs gefunden, bleibt alles unverändert.
+        Die bisherigen Dateien werden vorher gesichert, ohne Sicherung wird nichts ersetzt.
         Die devices.json wird zuletzt geschrieben und listet nur ECUs, deren
         Datenpunktdatei erfolgreich erzeugt wurde.
 
@@ -702,6 +738,10 @@ class Open3EScanner:
                 delay_ms=delay_ms,
                 max_consecutive_timeouts=max_consecutive_timeouts,
             )
+
+        if any(results.values()) and not self.backup_scan_files(config_dir):
+            self.logger.warning('[SCANNER] Bestehende Konfiguration bleibt unverändert.')
+            return False
 
         written: List[EcuInfo] = []
         for e in ecus:
