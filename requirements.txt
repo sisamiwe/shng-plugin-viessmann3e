@@ -1,4 +1,4 @@
 # Der Button "open3e aktualisieren" im Webinterface trägt hier das neueste Release ein,
 # installiert wird es von SmartHomeNG beim nächsten Start.
 # python-can, udsoncan und can-isotp kommen als Abhängigkeiten von open3e mit.
-open3e @ git+https://github.com/open3e/open3e.git@v0.10.0
+open3e @ git+https://github.com/open3e/open3e.git@v0.11.1
