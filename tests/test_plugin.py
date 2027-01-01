@@ -361,11 +361,23 @@ class TestReload(unittest.TestCase):
         parent, _, name = self.PACKAGE.rpartition('.')
         setattr(sys.modules[parent], name, modules[self.PACKAGE])
 
+    def setUp(self):
+        self.addCleanup(self._restore, {n: m for n, m in sys.modules.items() if n.startswith(self.PACKAGE)})
+
+    def test_open3e_updated_before_the_reload_still_needs_a_restart(self):
+        loaded = client.LOADED_VERSION
+        with mock.patch('importlib.metadata.version', return_value='99.0.0'):
+            self.assertTrue(Plugins._reimport_modules(Plugins.__new__(Plugins), self.PACKAGE, self.PACKAGE))
+            reloaded = sys.modules[f'{self.PACKAGE}.client']
+            self.assertIsNot(reloaded, client)
+            self.assertEqual(reloaded.open3e_installed_version(), '99.0.0')
+            self.assertEqual(reloaded.LOADED_VERSION, loaded)
+            self.assertTrue(reloaded.open3e_restart_required())
+
     def test_all_modules_are_imported_anew(self):
         before = self._modules()
         self.assertIn(f'{self.PACKAGE}.client', before)
         self.assertIn(f'{self.PACKAGE}.scanner', before)
-        self.addCleanup(self._restore, {n: m for n, m in sys.modules.items() if n.startswith(self.PACKAGE)})
 
         self.assertTrue(Plugins._reimport_modules(Plugins.__new__(Plugins), self.PACKAGE, self.PACKAGE))
 

@@ -14,6 +14,7 @@ import udsoncan
 # WORKAROUND: Blockade von SmartHomeNG durch udsoncan.setup_logging verhindern (vor open3e)
 udsoncan.setup_logging = lambda *args, **kwargs: None
 
+import open3e  # noqa: E402
 from open3e import Open3EbusGuard  # noqa: E402
 from open3e.Open3EbusGuard import BusGuardBlocked  # noqa: E402
 from open3e.Open3Eclass import O3Eclass  # noqa: E402
@@ -64,9 +65,11 @@ def open3e_installed_version() -> str:
         return 'unknown'
 
 
-# Das Neuladen des Plugins führt dieses Modul erneut aus, open3e selbst bleibt aber geladen
-LOADED_VERSION = globals().get('LOADED_VERSION') or open3e_installed_version()
+# Das Neuladen des Plugins importiert dieses Modul neu, open3e selbst bleibt aber geladen.
+# Die Version steht deshalb an open3e und gilt so lange wie das geladene Paket.
+LOADED_VERSION = getattr(open3e, '_shng_loaded_version', None) or open3e_installed_version()
 """Version des in diesen Prozess geladenen open3e."""
+open3e._shng_loaded_version = LOADED_VERSION
 
 
 def _release_tuple(text: str) -> Tuple[int, ...]:

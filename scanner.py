@@ -113,7 +113,7 @@ def make_client_config(p2_timeout: float | None = None) -> dict:
 class Open3EScanner:
     """Spezialisierte Klasse zum Abscannen des CAN-Busses nach verfügbaren ECUs und DIDs."""
 
-    SCANNER_VERSION = '0.2.1'
+    SCANNER_VERSION = '0.2.2'
 
     #: number in brackets of a line 'name (number)'; the name is what precedes it
     _ENUM_NUMBER = re.compile(r'\(\s*(?P<num>\d+)\s*\)')

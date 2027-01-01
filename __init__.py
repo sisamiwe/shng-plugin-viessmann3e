@@ -78,7 +78,7 @@ class Viessmann3E(SmartPlugin):
         ALLOW_MULTIINSTANCE (bool): Flag, ob Mehrfachinstanzen erlaubt sind.
     """
 
-    PLUGIN_VERSION = '0.2.1'
+    PLUGIN_VERSION = '0.2.2'
     ALLOW_MULTIINSTANCE = False
 
     DEFAULT_COB: int = 0x680
