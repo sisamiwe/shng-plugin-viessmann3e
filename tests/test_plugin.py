@@ -340,16 +340,40 @@ class TestDeviceOffline(unittest.TestCase):
 
 
 class TestReload(unittest.TestCase):
-    """SmartHomeNG laedt beim Neuladen des Plugins alle Module neu, nicht nur __init__.py."""
+    """SmartHomeNG importiert beim Neuladen des Plugins alle Module neu, nicht nur __init__.py."""
 
-    def test_all_modules_are_reloaded_dependencies_first(self):
-        package = Viessmann3E.__module__
-        modules = {name for name in sys.modules if name == package or name.startswith(f'{package}.')}
-        modules = {name for name in modules if not name.startswith(f'{package}.tests')}
-        order = Plugins._reload_order(Plugins.__new__(Plugins), modules, package)
-        self.assertEqual(set(order), modules)
-        self.assertLess(order.index(f'{package}.client'), order.index(f'{package}.scanner'))
-        self.assertEqual(order[-1], package)
+    PACKAGE = Viessmann3E.__module__
+
+    def _modules(self) -> dict:
+        """Geladene Module des Plugins ohne die Tests."""
+        prefix = f'{self.PACKAGE}.'
+        return {
+            name: module
+            for name, module in sys.modules.items()
+            if name == self.PACKAGE or (name.startswith(prefix) and not name.startswith(f'{prefix}tests'))
+        }
+
+    def _restore(self, modules: dict):
+        """Die anderen Tests arbeiten mit den zuerst geladenen Modulen weiter."""
+        for name in [name for name in sys.modules if name == self.PACKAGE or name.startswith(f'{self.PACKAGE}.')]:
+            del sys.modules[name]
+        sys.modules.update(modules)
+        parent, _, name = self.PACKAGE.rpartition('.')
+        setattr(sys.modules[parent], name, modules[self.PACKAGE])
+
+    def test_all_modules_are_imported_anew(self):
+        before = self._modules()
+        self.assertIn(f'{self.PACKAGE}.client', before)
+        self.assertIn(f'{self.PACKAGE}.scanner', before)
+        self.addCleanup(self._restore, {n: m for n, m in sys.modules.items() if n.startswith(self.PACKAGE)})
+
+        self.assertTrue(Plugins._reimport_modules(Plugins.__new__(Plugins), self.PACKAGE, self.PACKAGE))
+
+        after = self._modules()
+        self.assertEqual(set(after), set(before))
+        for name, module in after.items():
+            self.assertIsNot(module, before[name], name)
+        self.assertIs(after[self.PACKAGE].client_module, after[f'{self.PACKAGE}.client'])
 
 
 class TestStopWhileReading(unittest.TestCase):
